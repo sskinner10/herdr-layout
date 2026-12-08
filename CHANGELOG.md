@@ -7,6 +7,12 @@ First version: the `workbench` layout with `file-browser` (⌘O), `git-graph` (�
 `tabs-graph`, `usage-status` and `sidebar-footer`, and one keymap across the
 dialogs and the fleet pane.
 
+- space-agents: right-click a Claude agent for Restart session: the same preview, one question and restart as the
+  tab bar's arrow, for that session only.
+- tabs-graph: a circular arrow after Beads restarts idle Claude sessions: a tab shows which would restart and how
+  (in place, or relaunched with the same name, parent and space), asks once, restarts each into its own conversation
+  and closes itself (`extras/claude-restart-idle`; without it on the PATH, the tab says where it is).
+- Forked from jocrau/herdr-layout at 8a9a69a; install and update instructions point here.
 - fleet-board: a PR you approved on GitHub no longer reads "approval: waiting" until the fleet's next wave notices
   it: the board asks GitHub (at most once a minute per PR) and shows the bead as "approved on GitHub · next wave",
   out of Needs you.

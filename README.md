@@ -5,6 +5,9 @@ across many git repositories: a file browser, a git graph you can fetch, fast-fo
 from, a beads issue tree, a spaces list that shows each repository's worktrees, and a board for
 agent-fleet runs.
 
+A fork of [jocrau/herdr-layout](https://github.com/jocrau/herdr-layout), maintained separately
+since its 8a9a69a release; see the [CHANGELOG](CHANGELOG.md) for what differs.
+
 ![The layout](preview.png)
 
 ## What you get
@@ -263,7 +266,7 @@ Herdr installs layouts through its agent. In a terminal in Herdr, tell Claude Co
 another agent):
 
 ```text
-Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/jocrau/herdr-layout
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/sskinner10/herdr-layout
 ```
 
 It copies the layout and mods into `~/.config/herdr-app`, renames anything whose name you
@@ -293,6 +296,7 @@ herdr-app do layout.switch '{"name":"workbench"}'
 | `d` in the git graph | Git's diff tool, set in git so Herdr finds it however it was started: `git config --global diff.tool vscode` |
 | `claude-resume` after a reboot | Optional: [`extras/claude-resume`](extras/claude-resume) and the status line below (see [Resuming Claude sessions](#resuming-claude-sessions-after-a-reboot)) |
 | Usage in the status bar | Optional: a Claude Code status line that writes `~/.local/state/claude-usage.json`, such as [`extras/claude-statusline.py`](extras/claude-statusline.py) (see [Usage](#usage)) |
+| Restart idle Claude sessions | Optional: [`extras/claude-restart-idle`](extras/claude-restart-idle) and the status line above (see [Restarting idle Claude sessions](#restarting-idle-claude-sessions)) |
 
 Everything else is optional: a missing tool hides its feature.
 
@@ -421,10 +425,31 @@ So that a session you quit yourself isn't brought back, add this hook to
   "command": "python3 -I ~/.claude/claude-statusline.py --session-end"}]}]}
 ```
 
+## Restarting idle Claude sessions
+
+After a change to your login environment (PATH, Claude Code settings, a role prompt), each
+running Claude session still has the old one. The circular arrow in the tab bar opens a tab
+that runs [`extras/claude-restart-idle`](extras/claude-restart-idle): it lists the idle
+sessions and how each would restart, asks once, then restarts them one at a time, each
+resuming its own conversation, and closes itself. Sessions working, waiting for you, running
+background work or holding a draft in the prompt are skipped (`--clear-prompt` takes those
+with text in the prompt too, discarding it). A tab started through a login shell restarts in
+place, so its child terminals survive; a bare `claude` terminal is relaunched with the same
+name, parent and space. It needs the session labels that
+[`extras/claude-statusline.py`](extras/claude-statusline.py) writes. For one session, right-click
+it in the agents list and choose Restart session, or give terminals to the script
+(`claude-restart-idle --go t11t`).
+
+```sh
+cp extras/claude-restart-idle ~/.local/bin/    # or anywhere on your PATH
+claude-restart-idle            # preview only
+claude-restart-idle --go       # restart them
+```
+
 ## Updating
 
 The install copies files, so updates don't arrive by themselves. To update, tell your agent:
-"Update the herdr-layout mods from https://github.com/jocrau/herdr-layout, keeping my
+"Update the herdr-layout mods from https://github.com/sskinner10/herdr-layout, keeping my
 changes". The [CHANGELOG](CHANGELOG.md) says what changed.
 
 ## Development

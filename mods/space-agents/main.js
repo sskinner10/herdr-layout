@@ -1,7 +1,7 @@
 // Modified by Jochen Rau, 2026-11, from Herdr's agents mod: see NOTICE.md in this folder.
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 // A viewed done agent stays in Done until left.
-// Right-click a row to mark it unread (or pin it). A marked idle agent shows as Done
+// Right-click a row to mark it unread, pin it, or restart its Claude session. A marked idle agent shows as Done
 // until you open it again (after leaving it) or it starts working.
 
 import { View, div, image, svg } from "gpui-kit";
@@ -85,6 +85,17 @@ function avatar(t, a) {
   const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
   return h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center()
     .text_size(TYPE.hint).font_bold().text_color("#ffffff").child([...(a.space_name || "?")][0].toUpperCase());
+}
+
+// Restart one Claude session in place, keeping its conversation (extras/claude-restart-idle): a tab shows
+// what it would do, asks once, then closes itself. The script skips a session that's working, waiting for
+// you or holding a draft, and says so.
+function restartSession(address) {
+  const tab = `"$(hc get "$HC_TERMINAL_ID" --json | jq -r '.labels["herdr.tab"] // empty')"`;
+  run("tab.new", { name: "Restart session", argv: ["/bin/zsh", "-lc",
+    "if ! command -v claude-restart-idle >/dev/null; then print 'claude-restart-idle is not on your PATH: copy extras/claude-restart-idle from herdr-layout to ~/.local/bin/'; " +
+    `else claude-restart-idle ${address}; print; if read -q '?Restart it? [y/N] '; then print; claude-restart-idle --go ${address}; fi; fi; ` +
+    `print; read -k1 '?Press any key to close this tab '; herdr-app do tab.close --id ${tab} --confirmed true`] });
 }
 
 // Context used, from the claude.context label the Claude Code status line sets
@@ -220,13 +231,14 @@ export default class Agents extends View {
         closeOverlay(overlay);
         act();
       })
-      .child(svg(`mods/workspace-chrome/${iconName}.svg`).size(14).flex_none().text_color(t.muted))
+      .child(svg(iconName.includes("/") ? iconName : `mods/workspace-chrome/${iconName}.svg`).size(14).flex_none().text_color(t.muted))
       .child(div().flex_1().child(label));
     const items = [];
     if (m.unread) items.push(item("m-read", "Mark as read", "check", () => markRead(m.address)));
     else if (m.status === "idle") items.push(item("m-unread", "Mark as unread", "clock", () => markUnread(m.address, m.focused)));
     items.push(item("m-pin", m.pinned ? "Unpin" : "Pin to the top", m.pinned ? "pin-off" : "pin",
       () => run("terminal.pin", { terminal: m.address, pinned: !m.pinned })));
+    if (m.claude) items.push(item("m-restart", "Restart session", "mods/space-agents/icons/restart.svg", () => restartSession(m.address)));
     return v_flex().w_full().p(5).bg(t.popover).text_size(TYPE.body).children(items);
   }
 
@@ -253,9 +265,10 @@ export default class Agents extends View {
   menuFor(a) {
     return (_e, cx) => {
       cx.stop_propagation();
-      const n = a.unread || a.status === "idle" ? 2 : 1;
+      const claude = !!terminals().find((k) => k.address === a.address)?.labels?.["claude.session"];
+      const n = (a.unread || a.status === "idle" ? 2 : 1) + (claude ? 1 : 0);
       openOverlay({ mod: "space-agents", kind: "popup", at: "pointer", width: 200, height: 10 + 31 * n,
-        props: { rowMenu: { address: a.address, status: a.status, unread: !!a.unread, pinned: !!a.pinned, focused: !!a.focused } } });
+        props: { rowMenu: { address: a.address, status: a.status, unread: !!a.unread, pinned: !!a.pinned, focused: !!a.focused, claude } } });
     };
   }
 

@@ -39,7 +39,7 @@ Left to right:
      is drawn at 55 % opacity with "merged", "PR closed" or "remote gone" before the PR.
    - An agents row shows the agent's space avatar instead of the program logo.
 2. **Work column**: the **tab bar** (`tabs-graph`, 42 px: the tabs with + right after them, then icon links that
-   open the file browser, git graph and beads and show or hide the PR and fleet columns); the terminal area; on the right a
+   open the file browser, git graph and beads, restart idle Claude sessions (`extras/claude-restart-idle`), and show or hide the PR and fleet columns); the terminal area; on the right a
    hidden **side panel** (368 px, 280–900; ⌘⌥O or the `tabs-graph.files` / `.changes` commands; a `side-header`
    header with Preview · Changes tabs and a ×) stacking `file-browser` and Herdr's `changes`; each
    pane's header (`pane-head`, 30 px: the program and its agent state on the program's background, split, zoom and

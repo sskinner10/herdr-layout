@@ -183,6 +183,10 @@ export default class Tabs extends View {
       .child(link("files", "File browser (⌘⇧O)", () => run("mod.open", { name: "file-browser" })))
       .child(link("git", "Git graph (⌘⇧G)", () => run("mod.open", { name: "git-graph" })))
       .child(link("beads", "Beads (⌘⇧B)", () => run("mod.open", { name: "beads" })))
+      // Restart idle Claude sessions (extras/claude-restart-idle): a tab with its preview, one y/N, then it closes itself.
+      .child(link("restart", "Restart idle Claude sessions", () => run("tab.new", { name: "Restart idle", argv: ["/bin/zsh", "-lc",
+        "if ! command -v claude-restart-idle >/dev/null; then print 'claude-restart-idle is not on your PATH: copy extras/claude-restart-idle from herdr-layout to ~/.local/bin/'; " +
+        "else claude-restart-idle; print; if read -q '?Restart these? [y/N] '; then print; claude-restart-idle --go; fi; fi; print; read -k1 '?Press any key to close this tab '; herdr-app do tab.close --id \"$(hc get \"$HC_TERMINAL_ID\" --json | jq -r '.labels[\"herdr.tab\"] // empty')\" --confirmed true"] })))
       .when(sides.length > 0, el => el.child(div().w(1).h(16).mx(4).flex_none().bg(t.border)))
       .children(sides.map(([icon, id, name]) => link(icon, `${name} (${SHORTCUTS[id]})`, () => run("layout.toggle", { id }), visible(id))))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs-graph/win-min.svg").size(16) : "−", () => run("window.minimize")))

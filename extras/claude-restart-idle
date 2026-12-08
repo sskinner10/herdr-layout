@@ -1,0 +1,178 @@
+#!/usr/bin/env zsh
+# claude-restart-idle: restart idle Claude Code sessions in Herdr so they pick up a fresh
+# login environment (PATH, role prompts, settings), keeping each conversation.
+#
+#   claude-restart-idle               preview: what would restart, and how (changes nothing)
+#   claude-restart-idle --go          restart every idle session, one at a time
+#   claude-restart-idle --go t11t t1cs   only these terminals
+#   claude-restart-idle --go --clear-prompt   also restart sessions with text in the prompt:
+#                                        Claude's greyed suggestions look like drafts to hc, so
+#                                        they're skipped by default; this DISCARDS real drafts too
+#
+# Two ways a session restarts:
+#   in place  tabs started through `zsh -lic '"$@"; exec "$0" -li'` (Cmd+Alt+A, + menu):
+#             /exit leaves a login shell in the same terminal; the resume command is typed
+#             into it. Children of that terminal survive (its program is the shell, not Claude).
+#   relaunch  bare `claude ...` terminals (a supervisor's children, zsh -c tabs): they end on
+#             /exit, so a new terminal starts with the same name, parent, space and tab name,
+#             through the same wrapper (next time it restarts in place), and the old tab closes.
+#
+# Resume: `herdr-agent <role> --resume <id>` when the role log knows the session's role,
+# else `claude --resume <id>` in the session's folder.
+# Skipped: this terminal, sessions working/blocked, a draft in the prompt, background work.
+# Undo: none needed; a session that fails to come back is left as a shell or a finished
+# terminal and reported, with the command to resume it by hand.
+#
+# Internal: `claude-restart-idle --resume-here` is what gets typed into the shell (hc keys
+# can't type `_`), and runs the command saved for $HC_TERMINAL_ID.
+
+HERDR_APP="/Applications/Herdr.app/Contents/MacOS/Herdr"
+ROLE_LOG="$HOME/.local/state/claude-roles.tsv"
+PENDING="$HOME/.cache/claude-restart"
+WRAP='"$@"; exec "$0" -li'
+
+if [[ "$1" == "--resume-here" ]]; then
+  f="$PENDING/${HC_TERMINAL_ID:-none}.zsh"
+  [[ -f "$f" ]] || { print -u2 "claude-restart-idle: nothing saved for ${HC_TERMINAL_ID:-this terminal}"; exit 1; }
+  cmd=$(<"$f"); rm -f "$f"
+  print "claude-restart-idle: $cmd"
+  eval "$cmd"
+  exit $?
+fi
+
+go=""; only=(); clear=""
+while (( $# )); do
+  a=$1; shift
+  case "$a" in
+    --go) go=1 ;;
+    --clear-prompt) clear=1 ;;
+    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) print -u2 "claude-restart-idle: unknown option $a"; exit 2 ;;
+    *) only+=("$a") ;;
+  esac
+done
+mkdir -p "$PENDING"
+
+type_line() {  # type a line into a terminal with hc keys (letters, digits, - / . : and space)
+  local t=$1 line=$2 keys=() c
+  for c in ${(s::)line}; do [[ "$c" == " " ]] && keys+=(space) || keys+=("$c"); done
+  hc keys "$t" "${keys[@]}" enter >/dev/null
+}
+
+exit_session() {  # with --clear-prompt, one Ctrl+C first: clears typed text (or arms exit when empty)
+  if [[ -n "$clear" ]]; then hc keys "$1" ctrl+c >/dev/null; sleep 1; fi
+  hc keys "$1" / e x i t enter >/dev/null
+}
+
+role_of() {  # last non-empty role logged for a session id
+  [[ -f "$ROLE_LOG" ]] || return
+  awk -F'\t' -v s="$1" '$2==s && $4!="" {r=$4} END {print r}' "$ROLE_LOG"
+}
+
+# a bare login shell: zsh with only flags (not zsh running this script or claude)
+fg_is_shell() { hc get "$1" --json | jq -e '(.foreground.argv // []) as $a | ($a[0] // "" | test("(^|/)-?zsh$")) and all($a[1:][]; startswith("-"))' >/dev/null; }
+
+wait_for() {  # wait_for <seconds> <test...>
+  local n=$1; shift
+  while (( n-- > 0 )); do "$@" && return 0; sleep 1; done
+  return 1
+}
+
+is_finished() { [[ "$(hc get "$1" --json | jq -r .state)" != "live" ]]; }
+
+app_ls=$("$HERDR_APP" ls 2>/dev/null)
+tab_of() { jq -r --arg t "$1" '.spaces[] | .id as $s | .tabs[] | select(any(.terminals[]; .terminal == $t)) | "\($s)\t\(.id)\t\(.name)\t\([.terminals[] | select(.terminal != $t)] | length)"' <<<"$app_ls" | head -1; }
+
+me="$HC_TERMINAL_ID"
+terms=($(hc ls --json | jq -r '(.terminals // .)[] | select(.agent == "claude-code") | .address'))
+(( ${#only} )) && terms=(${terms:*only})
+
+plan=()
+printf '%-6s %-9s %-34s %-9s %s\n' TERM ACTION WHERE ROLE "REASON / COMMAND"
+for t in $terms; do
+  j=$(hc get "$t" --json)
+  st=$(jq -r '.status.state // ""' <<<"$j")
+  where=$(jq -r '.labels.where // "-"' <<<"$j")
+  sid=$(jq -r '.labels["claude.session"] // ""' <<<"$j")
+  folder=$(jq -r '.labels["claude.folder"] // .foreground.cwd // .cwd' <<<"$j")
+  skip=""
+  [[ "$t" == "$me" ]] && skip="this session"
+  [[ -z "$skip" && "$st" != (done|idle) ]] && skip="status $st"
+  [[ -z "$skip" && -z "$sid" ]] && skip="no claude.session label"
+  if [[ -z "$skip" ]]; then
+    scr=$(hc read "$t" --lines 0 2>/dev/null)
+    grep -q 'esc to interrupt' <<<"$scr" && skip="busy (esc to interrupt)"
+    [[ -z "$skip" ]] && grep -qE 'Waiting for [0-9]+ background|[0-9]+ background (task|agent|shell)' <<<"$scr" && skip="background work"
+    # the prompt line: the last line starting with the prompt mark; anything after it is a draft
+    draft=$(grep -E '^❯' <<<"$scr" | tail -1 | sed 's/^❯[[:space:]]*//')
+    # hc can't see text styles, so a greyed prompt suggestion looks the same as an unsent draft
+    [[ -z "$skip" && -n "$draft" && -z "$clear" ]] && skip="text in prompt (draft or suggestion): \"${draft[1,30]}\""
+  fi
+  role=$( [[ -n "$sid" ]] && role_of "$sid" )
+  # keep a --remote-control name from the original launch (herdr-agent adds its role's own)
+  rc=$(jq -r '.argv | index("--remote-control") as $i | if $i == null then "" elif (.[$i+1] // "-" | startswith("-")) then "--remote-control" else "--remote-control \(.[$i+1] | @sh)" end' <<<"$j")
+  if [[ -n "$role" ]]; then cmd="herdr-agent $role --resume $sid"; else cmd="cd ${(q)folder} && claude --resume $sid${rc:+ $rc}"; fi
+  # in place: the wrapper, or a plain shell tab where claude was typed (its shell stays too)
+  wrapped=$(jq -r --arg w "$WRAP" '(.argv[1] == "-lic" and .argv[2] == $w) or ((.argv[0] // "" | test("(^|/)-?zsh$")) and all(.argv[1:][]; startswith("-")))' <<<"$j")
+  mode=$([[ "$wrapped" == true ]] && print in-place || print relaunch)
+  if [[ -n "$skip" ]]; then
+    printf '%-6s %-9s %-34s %-9s %s\n' "$t" skip "${where[1,34]}" "${role:--}" "$skip"
+  else
+    printf '%-6s %-9s %-34s %-9s %s\n' "$t" "$mode" "${where[1,34]}" "${role:-none}" "$cmd"
+    plan+=("$t|$mode|$cmd")
+  fi
+done
+
+if [[ -z "$go" ]]; then
+  print "\n${#plan} to restart. Preview only: run with --go to do it."
+  exit 0
+fi
+
+ok=0; failed=()
+for p in $plan; do
+  t=${p%%|*}; rest=${p#*|}; mode=${rest%%|*}; cmd=${rest#*|}
+  j=$(hc get "$t" --json)
+  print -n "$t ($mode): "
+  if [[ "$mode" == in-place ]]; then
+    print -r -- "$cmd" > "$PENDING/$t.zsh"
+    exit_session "$t"
+    if ! wait_for 25 fg_is_shell "$t"; then
+      rm -f "$PENDING/$t.zsh"
+      print "did not return to a shell (backgrounded or still exiting); left alone. Resume by hand: $cmd"
+      failed+=("$t"); continue
+    fi
+    type_line "$t" "claude-restart-idle --resume-here"
+    if wait_for 30 eval '! fg_is_shell $t'; then print "restarted"; ((ok++)); else print "shell did not start claude; check the tab"; failed+=("$t"); fi
+  else
+    name=$(jq -r '.name // ""' <<<"$j")
+    parent=$(jq -r '.parent // ""' <<<"$j")
+    space=$(jq -r '.labels["herdr.space"] // ""' <<<"$j")
+    IFS=$'\t' read -r _sp oldtab tabname others <<<"$(tab_of "$t")"
+    [[ "$tabname" == <-> ]] && tabname=""   # a bare number is Herdr's position for an unnamed tab, not a name
+    exit_session "$t"
+    if ! wait_for 25 is_finished "$t"; then
+      print "did not exit (backgrounded?); left alone. Resume by hand: $cmd"
+      failed+=("$t"); continue
+    fi
+    hc rm "$t" >/dev/null 2>&1
+    args=(run --bg --cwd "$(jq -r '.labels["claude.folder"] // .cwd' <<<"$j")")
+    [[ -n "$name" ]] && args+=(--name "$name")
+    if [[ -n "$parent" ]]; then args+=(--parent "$parent"); else args+=(--no-parent); fi
+    [[ -n "$space" ]] && args+=(--label "herdr.space=$space")
+    new=$(hc "${args[@]}" -- /bin/zsh -lic "$WRAP" /bin/zsh /bin/zsh -lc "$cmd" | jq -r '.address // empty')
+    if [[ -z "$new" ]]; then print "relaunch failed. Resume by hand: $cmd"; failed+=("$t"); continue; fi
+    # Herdr makes the tab a moment after the terminal starts: wait for it, rename, and check it stuck
+    newtab=""
+    for i in {1..15}; do
+      sleep 1
+      app_ls=$("$HERDR_APP" ls 2>/dev/null)
+      newtab=$(tab_of "$new" | cut -f2)
+      [[ -z "$newtab" || -z "$tabname" ]] && continue
+      [[ "$(tab_of "$new" | cut -f3)" == "$tabname" ]] && break
+      "$HERDR_APP" do tab.rename --id "$newtab" --name "$tabname" >/dev/null
+    done
+    [[ -n "$oldtab" && "$others" == 0 ]] && "$HERDR_APP" do tab.close --id "$oldtab" --confirmed true >/dev/null
+    print "relaunched as $new"; ((ok++))
+  fi
+done
+print "\nRestarted $ok of ${#plan}.${failed:+ Not restarted: ${failed[*]}}"
